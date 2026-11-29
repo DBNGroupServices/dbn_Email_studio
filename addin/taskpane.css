@@ -37,12 +37,14 @@ a{color:var(--accent-hi)}
 
 /* Header */
 .band{padding:14px 18px 0;display:flex;flex-direction:column;gap:14px}
-.bar{display:flex;align-items:center;gap:8px}
-.brand{flex:1;display:flex;align-items:center;gap:9px;min-width:0}
+/* Brand and settings on the first row; the status pill sits under the settings button. */
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand settings" ". conn";align-items:center;column-gap:8px;row-gap:6px}
+.bar #open-settings{grid-area:settings;justify-self:end}.bar .conn{grid-area:conn;justify-self:end}
+.brand{grid-area:brand;display:flex;align-items:center;gap:9px;min-width:0}
 .brand img{height:19px;display:block}
 .brand .rule{width:1px;height:18px;background:rgba(255,255,255,.28)}
 .brand .assistant{font-family:var(--display);font-weight:600;font-size:17px;letter-spacing:-.02em;color:var(--accent-hi);line-height:1}
-.conn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.05);padding:4px 10px;font-size:11.5px;min-height:28px;max-width:104px}
+.conn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.05);padding:4px 10px;font-size:11.5px;min-height:26px;max-width:180px}
 .conn span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
 .conn.ok .dot{background:var(--ok)}.conn.bad .dot{background:var(--stop)}
