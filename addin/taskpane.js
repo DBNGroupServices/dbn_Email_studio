@@ -58,7 +58,7 @@ function connection(){
   $('connection-label').textContent=ok?modelName(s.model).replace('Claude ',''):'Add key';
   $('settings-connection').textContent=ok?'Connected with your Claude API key · '+modelName(s.model)+'.':'Not connected yet. Paste your Claude API key below.';
   $('security-guard').checked=s.security_guard!==false;
-  $('auto-suggest').checked=s.auto_suggest!==false;
+  $('auto-suggest').checked=s.auto_suggest!==false;$('auto-draft').checked=!!s.auto_draft;$('sign-off').value=s.sign_off||'full';
   $('include-attachments').checked=!!s.include_attachments;
   fill($('model'),Claude.MODELS,s.model);
   $('api-key').value='';$('api-key').placeholder=ok?'Saved (…'+state.store.apiKey().slice(-4)+') · paste to replace':'sk-ant-…';
@@ -70,7 +70,7 @@ function connection(){
 }
 function settingsCommon(){
   const s=state.store.settings();
-  $('security-guard').checked=s.security_guard!==false;$('auto-suggest').checked=s.auto_suggest!==false;$('include-attachments').checked=!!s.include_attachments;
+  $('security-guard').checked=s.security_guard!==false;$('auto-suggest').checked=s.auto_suggest!==false;$('auto-draft').checked=!!s.auto_draft;$('sign-off').value=s.sign_off||'full';$('include-attachments').checked=!!s.include_attachments;
   ['name','role','organisation','signature','style'].forEach(k=>{const e=$('me-'+(k==='organisation'?'org':k));if(e)e.value=s[k]||'';});
   const u=state.store.usage();
   $('storage-status').textContent=(state.store.kind==='mailbox'?'Saved in your Outlook mailbox (follows you to any PC). ':'Browser preview: saved in this browser only. ')+
@@ -131,8 +131,8 @@ function paywall(error){
 }
 function isPaywall(error){return SERVICE&&error&&(error.code==='plan_required'||error.code==='limit_reached');}
 async function aiSuggest(email,s){return SERVICE?state.service.suggest(email,s):Claude.suggest(state.store.apiKey(),s.model,email,s);}
-async function aiGenerate(task,s,profile){
-  if(!SERVICE)return Claude.generate(state.store.apiKey(),s.model,task,s,profile);
+async function aiGenerate(task,s,profile,onBody){
+  if(!SERVICE)return Claude.generate(state.store.apiKey(),s.model,task,s,profile,onBody);
   const r=await state.service.generate(task,s,profile);
   setAccount(r.account);return r;
 }
@@ -248,7 +248,7 @@ function loadTemplates(){
 function mode(){
   const c=state.usingExample?{compose:false}:state.context;
   if(!c)return 'new';
-  if(c.compose)return c.selection?'rewrite':'compose';
+  if(c.compose&&!c.replyInCompose)return c.selection?'rewrite':'compose';
   return 'reply';
 }
 function subjectHtml(text){
@@ -264,7 +264,7 @@ function showEmail(ctx,audience){
   if(m==='reply'){const who=ctx?.meta?.from?.name||ctx?.meta?.from?.email||'Sender';line.textContent=who+(audience&&audience!=='other'?' · '+audience:'');}
   else line.textContent=m==='new'?'New email':m==='rewrite'?'Rewrite selected text':'Your draft';
   subjectHtml(ctx?.subject||(m==='new'?'What would you like to write?':''));
-  $('generate').textContent={reply:'Write full reply',new:'Write email',compose:'Write it',rewrite:'Rewrite'}[m];
+  $('generate').textContent={reply:'Draft a reply',new:'Draft an email',compose:'Draft it',rewrite:'Draft a rewrite'}[m];
   $('points').placeholder=m==='reply'?'Add a detail, or say exactly what you want…':m==='rewrite'?'How should it change?':'What should it say?';
   $('suggest-label').hidden=$('suggestions').hidden=m!=='reply';
   if(m!=='reply'){$('insights').hidden=true;$('summary').hidden=true;}
@@ -278,9 +278,15 @@ async function readCurrent(){
   }catch(error){state.context=previous||(!state.usingExample?candidate:null);status(error.message,'error');}
   state.voiceTouched=false;
   showEmail(state.context);banner('');
-  if(mode()==='reply')loadSuggestions();else setVoiceFor('other');
+  if(mode()==='reply'&&!(state.context&&state.context.user&&state.context.meta&&state.context.meta.from&&state.context.meta.from.email===state.context.user))loadSuggestions();
+  else{setVoiceFor('other');if(mode()==='reply'){renderCards(QUICK);}}
+  offerLearn();
 }
-function onItemChanged(){
+/* Moving through emails with the arrow keys fires many events: wait until the
+   selection settles so Outlook isn't asked to read every email on the way past. */
+let itemTimer=null;
+function onItemChanged(){clearTimeout(itemTimer);itemTimer=setTimeout(itemSettled,450);}
+function itemSettled(){
   if(state.dirty){banner('You moved to another email. Your draft is kept until you load it.','Load new email',()=>{reset();readCurrent();});}
   else{reset();readCurrent();}
 }
@@ -343,7 +349,34 @@ async function loadSuggestions(){
     $('summary').hidden=false;$('summary').className='summary';$('summary').textContent=r.summary;
     showInsights(r);renderCards(r.suggestions);setVoiceFor(r.audience);
     if(!state.usingExample)showEmail(state.context,r.audience);
+    maybeAutoDraft(r);
   }
+}
+
+/* Optional: write a draft as soon as an email that needs an answer is opened. */
+function maybeAutoDraft(r){
+  const s=state.store.settings(),ctx=state.context;
+  if(!s.auto_draft||state.usingExample||state.busy||state.dirty||!ctx||!ready())return;
+  if(/^(nothing|none|no action|fyi)/i.test(r.need||'')||isMine({from:ctx.meta&&ctx.meta.from||{}}))return;
+  const key='draft:'+(ctx.id||ctx.conversationId||ctx.subject||'');
+  if(state.cache.has(key))return;state.cache.set(key,true);
+  if(mode()==='reply'&&!$('view-compose').hidden)generate({auto:true});
+}
+/* Learn the user's style: when they open an email they sent, offer to keep it as an example. */
+function offerLearn(){
+  const ctx=state.context;
+  if(!ctx||ctx.compose||!ctx.user||!ctx.meta||!ctx.meta.from||ctx.meta.from.email!==ctx.user)return;
+  const own=(Draft.splitThread?Draft.splitThread(ctx.text).top:ctx.text).trim();
+  if(own.length<60)return;
+  banner('This is an email you wrote. Teach the Assistant your style from it?','Learn my style',async()=>{
+    try{
+      const id=state.store.settings().default_profile||'builtin-professional';
+      const p=state.profiles.find(x=>x.id===id)||state.profiles[0];if(!p)return;
+      const examples=[own.slice(0,2500),...(p.examples||[]).filter(e=>e!==own.slice(0,2500))].slice(0,3);
+      await state.store.saveProfile({...p,examples});loadProfiles();
+      banner('Learned. Your "'+p.name+'" voice now copies this email\'s style (it keeps your 3 most recent examples).');
+    }catch(error){banner(error.message,'',null,true);}
+  });
 }
 
 /* ---------- time saved (estimate, kept on this PC) ---------- */
@@ -378,6 +411,31 @@ async function gatherFiles(ctx){
   if(files.length>10)throw new Error('Choose up to 10 files.');
   return files;
 }
+/* ---------- thread context & sign-off ---------- */
+function isMine(m){const u=state.context&&state.context.user;return !!u&&m.from&&m.from.email===u;}
+function threadContext(ctx){
+  if(!ctx||!Array.isArray(ctx.thread))return {thread:[],own:[]};
+  const latestBody=ctx.text;
+  const rest=ctx.thread.filter(m=>m.body!==latestBody);
+  return {thread:rest.map(m=>({from:(m.from.name||m.from.email||'')+(isMine(m)?' (the user)':''),date:m.date,text:m.body})),
+    own:rest.filter(isMine).map(m=>m.body)};
+}
+/* What the end of the email should look like. In a reply window that already holds the
+   Outlook signature, never add another one. */
+function signOffFor(ctx){
+  const chosen=state.store.settings().sign_off||'full';
+  if(ctx&&ctx.replyInCompose&&String(ctx.draftTop||'').trim()){
+    return /\b(regards|cheers|thanks|thank you|sincerely|best|warm wishes)\b/i.test(ctx.draftTop)?'none':'signoff_only';
+  }
+  return chosen;
+}
+let streaming=false;
+function showStreaming(text){
+  if(!streaming){streaming=true;$('draft-title').textContent='Writing your draft…';$('subject-row').hidden=true;$('variant-tabs').hidden=true;show('draft');$('draft-body').readOnly=true;}
+  $('draft-body').value=text;$('draft-body').scrollTop=$('draft-body').scrollHeight;
+}
+function endStreaming(){if(streaming){streaming=false;$('draft-body').readOnly=false;}}
+
 async function generate(opts={}){
   if(state.busy)return;
   if(!state.store)return status('Still connecting to Outlook… try again in a moment.','error');
@@ -396,17 +454,22 @@ async function generate(opts={}){
     const task={source:$('source').value,points,mode:m==='new'?'compose':m==='compose'?'compose':m==='rewrite'?'rewrite':'reply',
       files,tone:TONE_STEPS[state.tone-1][1],sliders:{formality:6-state.tone,warmth:state.tone},length:(currentProfile()||{}).length||'Standard',format:(currentProfile()||{}).format||'Paragraphs',
       intent:opts.intent||'',variants:1};
-    if(ctx&&!ctx.compose)task.meta={...ctx.meta,reply_all:false};
+    if(ctx&&(!ctx.compose||ctx.replyInCompose)){
+      task.meta={...ctx.meta,reply_all:false};
+      const tc=threadContext(ctx);if(tc.thread.length)task.thread=tc.thread;if(tc.own.length)task.own_examples=tc.own;
+    }
+    if(!opts.tool)task.sign_off=signOffFor(ctx);
     if(opts.tool){task.action=opts.tool;task.language=typed||'English';task.points=opts.tool==='translate'?'':typed;}
     const s=state.store.settings();
-    const result=await aiGenerate(task,s,currentProfile());
+    const result=await aiGenerate(task,s,currentProfile(),opts.tool?null:showStreaming);
+    endStreaming();
     state.kind=opts.tool?'tool':m;state.tool=opts.tool||'';
     state.resultContext=m==='new'?null:ctx;
     state.lastTask=opts.tool?null:task;
     state.versions.reset();
     setBusy(false);
     showResult(result);
-  }catch(error){setBusy(false);if(isPaywall(error))paywall(error);else status(errorText(error),'error');}
+  }catch(error){const was=streaming;endStreaming();if(was)show('compose');setBusy(false);if(isPaywall(error))paywall(error);else status(errorText(error),'error');}
 }
 async function refine(instruction){
   if(state.busy||!instruction.trim())return;
@@ -467,7 +530,7 @@ function syncButtons(){
   if(state.applying)label='Opening in Outlook…';
   $('apply').textContent=state.armed==='apply'?'Fix the red item first — insert anyway?':label;
   $('apply-all').textContent=state.armed==='apply-all'?'Reply all anyway?':'Reply all';
-  $('apply-all').hidden=k!=='reply'||!state.resultContext||recipientsCount()<2;
+  $('apply-all').hidden=k!=='reply'||!state.resultContext||!!state.resultContext.compose||recipientsCount()<2;
   $('copy').hidden=k==='tool';
   $('apply').disabled=$('apply-all').disabled=state.busy||state.applying||empty;
   $('copy').disabled=empty;
@@ -576,6 +639,8 @@ function wire(){
   $('default-profile').addEventListener('change',async()=>{try{await state.store.saveSettings({default_profile:$('default-profile').value});settingsStatus('Default voice saved.');}catch(error){settingsStatus(error.message,true);}});
   $('security-guard').addEventListener('change',()=>{saveFlag('security_guard',$('security-guard').checked);renderReview();});
   $('auto-suggest').addEventListener('change',()=>saveFlag('auto_suggest',$('auto-suggest').checked));
+  $('auto-draft').addEventListener('change',()=>saveFlag('auto_draft',$('auto-draft').checked));
+  $('sign-off').addEventListener('change',()=>saveFlag('sign_off',$('sign-off').value));
   $('include-attachments').addEventListener('change',()=>saveFlag('include_attachments',$('include-attachments').checked));
   $('edit-profile-pick').addEventListener('change',()=>editProfile($('edit-profile-pick').value));
   $('new-profile').addEventListener('click',()=>{editProfile(null);$('pf-name').focus();});
@@ -611,7 +676,14 @@ function init(inOutlook){
   readCurrent().then(welcome);
   try{Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged,()=>{onItemChanged();});}catch(error){/* older Outlook: reopen the pane */}
 }
+/* The Claude library (370 KB) is only needed when the pane calls Claude with the user's
+   own key; the subscription service never loads it. Loaded after the pane has drawn. */
+function loadSdk(){
+  if(SERVICE||window.AnthropicSDK||document.getElementById('sdk-script'))return;
+  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v=3.4.0';sc.async=true;document.head.append(sc);
+}
 function boot(){
+  loadSdk();
   try{wire();show('compose');state.tone=Math.min(5,Math.max(1,Number(prefs.get('tone',3))||3));renderTone();renderCards(QUICK);showSaved(0);}
   catch(error){status('Start-up error: '+error.message,'error');throw error;}
   if(window.Office&&typeof Office.onReady==='function'){

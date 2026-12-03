@@ -55,7 +55,8 @@ function cleanSettings(s) {
   const src = s && typeof s === 'object' ? s : {};
   const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
   return { name: str(src.name, 200), role: str(src.role, 200), organisation: str(src.organisation, 200),
-    signature: str(src.signature, 1000), style: str(src.style, 2000), security_guard: src.security_guard !== false };
+    signature: str(src.signature, 1000), style: str(src.style, 2000), security_guard: src.security_guard !== false,
+    sign_off: ['full', 'signoff_only', 'none'].includes(src.sign_off) ? src.sign_off : 'full' };
 }
 
 async function readJson(request) {
@@ -110,7 +111,7 @@ export async function handle(request, env, deps) {
       const profile = body.profile ? Store.validateProfile(body.profile) : null;
       const task = body.task && typeof body.task === 'object' ? body.task : {};
       const req = Claude.buildRequest(task, settings, profile);
-      const message = await callClaude(deps.anthropic, d.model, req.system, req.content, req.schema, 'medium', 16000);
+      const message = await callClaude(deps.anthropic, d.model, req.system, req.content, req.schema, Claude.draftEffort(task), 16000);
       const result = Claude.readResult(message);
       result.warnings = req.warnings;
       result.premium = d.premium;

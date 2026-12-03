@@ -31,6 +31,13 @@ const suggestions={summary:'Jordan says your sending domain is missing SPF and D
   suggestions:[{title:'Agree and propose a new date',tag:'BEST FIT',preview:pv('agreed'),hint:'Ask which day suits them',instruction:'Agree the records are missing and propose re-testing; ask which day suits.'},
     {title:'Ask them to fix it',tag:'FASTEST',preview:pv('please fix'),hint:'Request the records be added',instruction:'Ask them to add the records on their side.'},
     {title:'Acknowledge for now',tag:'HOLDING',preview:pv('on it'),hint:'Short holding reply',instruction:'Acknowledge and say we are looking into it.'}]};
+/* Server-sent events for a streamed response, split into small text deltas like the real API. */
+const sse=msg=>{
+  const text=msg.content.filter(b=>b.type==='text').map(b=>b.text).join('');const ev=(t,d)=>`event: ${t}\ndata: ${JSON.stringify({type:t,...d})}\n\n`;
+  let out=ev('message_start',{message:{...msg,content:[],stop_reason:null,usage:{input_tokens:10,output_tokens:0}}})+ev('content_block_start',{index:0,content_block:{type:'text',text:''}});
+  for(let i=0;i<text.length;i+=12)out+=ev('content_block_delta',{index:0,delta:{type:'text_delta',text:text.slice(i,i+12)}});
+  return out+ev('content_block_stop',{index:0})+ev('message_delta',{delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:10}})+ev('message_stop',{});
+};
 const message=obj=>({id:'msg_1',type:'message',role:'assistant',model:'claude-opus-5-5',stop_reason:'end_turn',stop_sequence:null,
   content:[{type:'thinking',thinking:'',signature:'x'},{type:'text',text:JSON.stringify(obj)}],usage:{input_tokens:10,output_tokens:10}});
 
@@ -53,6 +60,7 @@ const message=obj=>({id:'msg_1',type:'message',role:'assistant',model:'claude-op
     if(entry.body.output_config.format.schema.properties.suggestions)return r.fulfill({status:200,headers:cors,body:JSON.stringify(message(suggestions))});
     const ctx=JSON.parse(entry.body.messages[0].content[0].text);
     const out=ctx.requested_revision?{...reply,body:ctx.current_draft.body+'\n\n(shorter)',checks:[]}:/Summarise/.test(entry.body.system)?{subject:'Summary',body:'- Records missing\n- Re-test requested',checks:[]}:reply;
+    if(entry.body.stream)return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse(message(out))});
     return r.fulfill({status:200,headers:cors,body:JSON.stringify(message(out))});
   };
   try{
@@ -195,6 +203,75 @@ const message=obj=>({id:'msg_1',type:'message',role:'assistant',model:'claude-op
     await stuck.waitForFunction(()=>/could not finish starting/.test(document.getElementById('status').textContent),null,{timeout:20000});
     await stuck.close();
 
+    // 13. Reply window (compose) with quoted history: reads the latest message, uses the thread and
+    //     the user's own earlier email, never adds a second signature, inserts above the signature.
+    const THREAD='\n\nKind regards,\n\nDavor Baresic | Security Manager\n\n________________________________\nFrom: Scott Wyatt <scott.wyatt@example.com>\nSent: Thursday, 26 November 2026 9:08 AM\nTo: Security Manager <me@example.com>\nSubject: RE: Torus - Concierge setup\n\nThanks mate, I have asked for a time yesterday. Can you confirm Friday works?\n\nScott\n\nFrom: Security Manager <me@example.com>\nSent: Wednesday, 25 November 2026 4:00 PM\nTo: Scott Wyatt <scott.wyatt@example.com>\nSubject: Torus - Concierge setup\n\nHi Scott,\n\nCan you lock in the Torus concierge setup this week? Cheers.\n\nDavor';
+    const COMPOSE_MOCK=`window.__calls=[];const bag={};
+const item={itemId:'',subject:{getAsync:cb=>cb({status:'succeeded',value:'RE: Torus - Concierge setup'})},attachments:[],
+  getSelectedDataAsync:(t,cb)=>cb({status:'succeeded',value:{data:'',sourceProperty:'body'}}),
+  body:{getAsync:(t,cb)=>cb({status:'succeeded',value:${JSON.stringify(THREAD)}}),
+    prependAsync:(h,o,cb)=>{window.__calls.push(['prepend',h]);cb({status:'succeeded'});},
+    setSelectedDataAsync:(h,o,cb)=>{window.__calls.push(['insert',h]);cb({status:'succeeded'});}}};
+window.Office={HostType:{Outlook:'Outlook'},EventType:{ItemChanged:'x'},
+  context:{officeTheme:{bodyBackgroundColor:'#ffffff'},roamingSettings:{get:k=>bag[k],set:(k,v)=>{bag[k]=v;},remove:k=>{delete bag[k];},saveAsync:cb=>cb({status:'succeeded'})},
+    mailbox:{item,userProfile:{emailAddress:'Me@example.com'},addHandlerAsync(){},displayNewMessageForm(){}}},
+  onReady(cb){setTimeout(()=>cb({host:'Outlook'}),0);return Promise.resolve({host:'Outlook'});}};window.__bag=bag;`;
+    mode='ok';
+    const rw=await browser.newPage({viewport:{width:400,height:900}});
+    rw.on('pageerror',e=>errors.push(e.message));
+    await rw.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:COMPOSE_MOCK}));
+    await rw.route('https://api.anthropic.com/**',route);
+    await rw.goto(`http://127.0.0.1:${port}/taskpane.html`);
+    await rw.waitForFunction(()=>window.__dbnStarted);
+    await rw.click('#open-settings');await rw.fill('#api-key',key);await rw.click('#save-key');
+    await rw.waitForFunction(()=>/Connected/.test(document.getElementById('settings-status').textContent));
+    await rw.click('#close-settings');
+    await rw.waitForSelector('#suggestions .card-btn >> text=Agree and propose a new date');
+    const rsug=requests.filter(r=>r.path==='/v1/messages'&&r.body.output_config.format.schema.properties.suggestions).at(-1);
+    const sugCtx=JSON.parse(rsug.body.messages[0].content[0].text);
+    assert.match(sugCtx.email_text,/Can you confirm Friday works/);assert.doesNotMatch(sugCtx.email_text,/Kind regards/);
+    assert.equal(sugCtx.email_metadata.from.name,'Scott Wyatt');assert.equal(rsug.body.model,'claude-haiku-5-5','suggestions on the fast model');
+    assert.equal(await rw.textContent('#generate'),'Draft a reply');
+    assert.match(await rw.textContent('.safe-note'),/Nothing is sent/);
+    assert.match(await rw.textContent('#email-line'),/Scott Wyatt/);
+    const nb=requests.length;await rw.click('#generate');
+    await rw.waitForSelector('#view-draft:not([hidden])');await rw.waitForFunction(()=>!document.getElementById('draft-body').readOnly&&document.getElementById('draft-title').textContent.startsWith('Reply'),null,{polling:100});
+    const dr=requests.slice(nb).find(r=>r.path==='/v1/messages');
+    const dctx=JSON.parse(dr.body.messages[0].content[0].text);
+    assert.equal(dr.body.stream,true,'draft is streamed');assert.equal(dr.body.output_config.effort,'low');
+    assert.equal(dctx.sign_off,'none','Outlook signature already in the reply window');assert.equal(dctx.sender.signature,'');
+    assert.match(dctx.source_email_or_draft,/Friday works/);
+    assert.equal(dctx.users_own_earlier_emails.length,1);assert.match(dctx.users_own_earlier_emails[0],/lock in the Torus/);
+    assert.match(dctx.earlier_in_thread[0].from,/\(the user\)/);
+    await rw.click('#apply');if(/anyway/.test(await rw.textContent('#apply')))await rw.click('#apply'); // the fixture leaves a [confirm …] placeholder
+    await rw.waitForFunction(()=>window.__calls.some(c=>c[0]==='prepend'),null,{polling:100});
+    assert.match(await rw.textContent('#draft-status'),/Inserted into your draft\. Nothing was sent/);
+    assert.equal(await rw.isHidden('#apply-all'),true);
+
+    // 14. Sign-off setting and auto-draft (both saved to the mailbox)
+    await rw.click('#back');await rw.click('#open-settings');
+    await rw.selectOption('#sign-off','signoff_only');
+    await rw.waitForFunction(()=>window.__bag.settings&&JSON.parse(JSON.stringify(window.__bag.settings)));
+    assert.equal(await rw.isChecked('#auto-draft'),false,'auto-draft is off by default');
+    await rw.check('#auto-draft');
+    await rw.waitForFunction(()=>{const s=window.__bag.settings;const o=typeof s==='string'?JSON.parse(s):s;return o&&o.auto_draft===true&&o.sign_off==='signoff_only';});
+    await rw.close();
+    const ad=await browser.newPage({viewport:{width:400,height:900}});
+    await ad.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:OFFICE_MOCK}));
+    await ad.route('https://api.anthropic.com/**',route);
+    await ad.goto(`http://127.0.0.1:${port}/taskpane.html`);await ad.waitForFunction(()=>window.__dbnStarted);
+    await ad.click('#open-settings');await ad.fill('#api-key',key);await ad.click('#save-key');
+    await ad.waitForFunction(()=>/Connected/.test(document.getElementById('settings-status').textContent),null,{polling:100});
+    await ad.check('#auto-draft');await ad.click('#close-settings');
+    const na=requests.length;
+    await ad.evaluate(()=>window.__itemChanged());
+    await ad.waitForFunction(()=>!document.getElementById('view-draft').hidden&&!document.getElementById('draft-body').readOnly&&/Reply/.test(document.getElementById('draft-title').textContent),null,{polling:100});
+    const auto=requests.slice(na).find(r=>r.path==='/v1/messages'&&!r.body.output_config.format.schema.properties.suggestions);
+    assert.match(JSON.parse(auto.body.messages[0].content[0].text).quick_intent||JSON.parse(auto.body.messages[0].content[0].text).user_dot_points,/re-test|Agree/i,'auto-draft uses the best suggestion');
+    assert.equal(await ad.evaluate(()=>window.__calls.length),0,'auto-draft never opens or sends anything');
+    await ad.close();
+
+    console.log('Bulwark HQ Assistant v3.4 (browser): reply window reads latest message + thread + own style, no double signature, streamed low-effort draft inserted above signature, sign-off setting, auto-draft on email open.');
     console.log('Bulwark HQ Assistant v3.2 (browser): brand + logo, quick replies, key flow, insights, reply + tone live preview, auto voice, time saved, send-check guard, reply/reply all HTML, refine history, dictation (both boxes + Win+H fallback), back keeps draft, tools, Haiku, voices, watchdog passed.');
   }finally{await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

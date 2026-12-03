@@ -6,18 +6,17 @@
 <meta name="referrer" content="no-referrer">
 <title>Bulwark HQ Assistant</title>
 <link rel="icon" href="icons/assistant-32.png">
-<link rel="stylesheet" href="taskpane.css?v=3.3.1">
-<script src="boot-check.js?v=3.3.0"></script>
-<script src="config.js?v=3.3.0"></script>
+<link rel="stylesheet" href="taskpane.css?v=3.4.0">
+<script src="boot-check.js?v=3.4.0"></script>
+<script src="config.js?v=3.4.0"></script>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-<script src="vendor/anthropic-sdk.js?v=3.3.0" defer></script>
-<script src="draft-tools.js?v=3.3.0" defer></script>
-<script src="office-client.js?v=3.3.0" defer></script>
-<script src="store.js?v=3.3.0" defer></script>
-<script src="claude-client.js?v=3.3.0" defer></script>
-<script src="service-client.js?v=3.3.0" defer></script>
-<script src="dictation.js?v=3.3.0" defer></script>
-<script src="taskpane.js?v=3.3.0" defer></script>
+<script src="draft-tools.js?v=3.4.0" defer></script>
+<script src="office-client.js?v=3.4.0" defer></script>
+<script src="store.js?v=3.4.0" defer></script>
+<script src="claude-client.js?v=3.4.0" defer></script>
+<script src="service-client.js?v=3.4.0" defer></script>
+<script src="dictation.js?v=3.4.0" defer></script>
+<script src="taskpane.js?v=3.4.0" defer></script>
 </head>
 <body>
 <div class="app">
@@ -69,8 +68,9 @@
       <button id="mic" class="mic" type="button" aria-label="Start dictation" aria-pressed="false" title="Dictate">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
       </button>
-      <button id="generate" class="primary" type="button">Write full reply</button>
+      <button id="generate" class="primary" type="button">Draft a reply</button>
     </div>
+    <p class="muted small center safe-note">Creates a draft for you to review. Nothing is sent.</p>
     <span id="mic-hint" class="sr-only">Tap the mic to dictate</span>
     <p id="status" class="status" role="status" aria-live="polite"></p>
 
@@ -156,6 +156,8 @@
       <p class="muted small">Get a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">console.anthropic.com</a> (Billing must have credit). The key is saved in your Outlook mailbox's add-in settings and sent only to api.anthropic.com.</p>
       </div>
       <label class="check"><input type="checkbox" id="auto-suggest"> Suggest replies automatically when I open an email</label>
+      <label class="check"><input type="checkbox" id="auto-draft"> Draft a reply automatically when I open an email (off by default)</label>
+      <p class="muted small">With this on, the pane writes a draft using the best suggested reply as soon as you open an email that needs an answer. You review it, ask for changes, then insert it. Nothing is sent, and it uses one reply from your allowance per email.</p>
     </section>
 
     <section class="card">
@@ -163,6 +165,13 @@
       <div class="grid2"><div><label for="me-name">Your name</label><input id="me-name" maxlength="200"></div><div><label for="me-role">Role</label><input id="me-role" maxlength="200"></div></div>
       <label for="me-org">Organisation</label><input id="me-org" maxlength="200">
       <label for="me-signature">Default signature (optional)</label><textarea id="me-signature" rows="3" maxlength="1000" placeholder="Leave blank if Outlook adds your signature"></textarea>
+      <label for="sign-off">How emails end</label>
+      <select id="sign-off">
+        <option value="full">Sign-off, my name and signature</option>
+        <option value="signoff_only">Sign-off line only (e.g. "Kind regards,")</option>
+        <option value="none">Nothing: Outlook adds my sign-off and signature</option>
+      </select>
+      <p class="muted small">In a reply window that already has your Outlook signature, the Assistant never adds a second one.</p>
       <label for="me-style">House style for every email</label><textarea id="me-style" rows="3" maxlength="2000"></textarea>
       <button id="save-me" type="button" class="secondary">Save</button>
     </section>

@@ -30,7 +30,20 @@
       catch(error){selectionWarning='Outlook could not read the selection. The full draft was loaded; review Email context before generating.';}
     }
     if(!text)text=await call(item.body,'getAsync','text');
-    return {...context,subject,text,selection,selectionWarning,meta:{...context.meta,subject}};
+    const user=String(office?.context?.mailbox?.userProfile?.emailAddress||'').toLowerCase();
+    const result={...context,subject,text,selection,selectionWarning,user,meta:{...context.meta,subject}};
+    // The quoted history: lets a reply window answer the latest message, and shows how the user writes.
+    const split=tools&&tools.splitThread?tools.splitThread(text):{top:text,messages:[]};
+    result.thread=split.messages.slice(0,8);
+    if(compose&&!selection&&split.messages.length){
+      const latest=split.messages.find(m=>!user||m.from.email!==user)||split.messages[0];
+      result.replyInCompose=true;
+      result.draftTop=split.top;
+      result.text=latest.body;
+      result.fullText=text;
+      result.meta={...result.meta,from:latest.from,date:latest.date};
+    }
+    return result;
   }
   async function attachments(context){
     if(!context?.item?.getAttachmentContentAsync)throw new Error('This Outlook version cannot read attachments here. Save and add the files manually.');
@@ -50,6 +63,8 @@
     if(!current||!context||current!==context.item||(context.id&&current.itemId!==context.id))throw new Error('The selected email changed. Read the current email before applying a result.');
     const body=html(text);
     if(context.compose){
+      // A reply window: put the reply above the signature and quoted history.
+      if(context.replyInCompose&&current.body.prependAsync&&how!=='replace'){await call(current.body,'prependAsync',body,{coercionType:'html'});return 'inserted';}
       if(how==='replace'&&current.body.setAsync){await call(current.body,'setAsync',body,{coercionType:'html'});return 'replaced';}
       if(!current.body.setSelectedDataAsync)throw new Error('This Outlook version cannot insert the text. Use Copy instead.');
       await call(current.body,'setSelectedDataAsync',body,{coercionType:'html'});
