@@ -85,6 +85,56 @@
     return clean.split(/\s+/)[0];
   }
 
-  const api={escape,toHtml,review,history,firstName};
+  /* Splits an email body into the part above the quoted history and the quoted
+     messages, newest first. Understands Outlook ("From: … Sent: …"), "-----Original
+     Message-----" and "On <date>, <name> wrote:" styles. */
+  const HEAD_FROM=/^[ \t>*]*(?:From|Von|De)\s*:\s*\**\s*(.+?)\s*$/i;
+  const HEAD_NEXT=/^[ \t>*]*(?:Sent|Date|Datum|Envoyé)\s*:/i;
+  const WROTE=/^[ \t>]*On .{4,160}\bwrote:\s*$/i;
+  function parsePerson(v){
+    const s=String(v||'').replace(/\*+/g,'').trim();
+    const m=/^(.*?)\s*[<\[]\s*(?:mailto:)?([^<>\[\]\s]+@[^<>\[\]\s]+)\s*[>\]]/.exec(s);
+    if(m)return {name:m[1].replace(/^["']|["']$/g,'').trim(),email:m[2].toLowerCase()};
+    const e=/([^\s<>]+@[^\s<>]+)/.exec(s);
+    return e?{name:s.replace(e[1],'').replace(/[<>"]/g,'').trim(),email:e[1].toLowerCase()}:{name:s,email:''};
+  }
+  function splitThread(text){
+    const lines=String(text||'').replace(/\r\n?/g,'\n').split('\n');
+    const starts=[];
+    for(let i=0;i<lines.length;i++){
+      if(/^[ \t>]*-{3,}\s*Original Message\s*-{3,}\s*$/i.test(lines[i])){starts.push({at:i,skip:1});continue;}
+      if(HEAD_FROM.test(lines[i])){
+        for(let j=i+1;j<=Math.min(i+4,lines.length-1);j++)if(HEAD_NEXT.test(lines[j])){starts.push({at:i,skip:0});break;}
+        continue;
+      }
+      if(WROTE.test(lines[i]))starts.push({at:i,skip:0,wrote:true});
+    }
+    // An "Original Message" line is followed by its own From: header; keep one start per message.
+    const merged=starts.filter((s,k)=>!(k>0&&starts[k-1].skip&&s.at-starts[k-1].at<=2));
+    if(!merged.length)return {top:String(text||'').trim(),messages:[]};
+    const cut=k=>{let a=merged[k].at;while(a>0&&/^\s*[_\-=]{8,}\s*$/.test(lines[a-1]))a--;return a;};
+    const top=lines.slice(0,cut(0)).join('\n').replace(/[_\-=]{8,}\s*$/,'').trim();
+    const messages=merged.map((s,k)=>{
+      const end=k+1<merged.length?cut(k+1):lines.length;
+      let i=s.at+s.skip;const head={};
+      if(s.wrote){head.from=parsePerson(lines[i].replace(/^[ \t>]*On .*,\s*(?=[^,]*$)/i,'').replace(/\s*wrote:\s*$/i,''));i++;}
+      else{
+        for(;i<end&&i<s.at+s.skip+8;i++){
+          const m=/^[ \t>*]*([A-Za-z]+)\s*:\s*\**\s*(.*)$/.exec(lines[i]);
+          if(!m){if(lines[i].trim()==='')break;continue;}
+          const k2=m[1].toLowerCase();
+          if(k2==='from'||k2==='von'||k2==='de')head.from=parsePerson(m[2]);
+          else if(k2==='sent'||k2==='date'||k2==='datum')head.date=m[2].trim();
+          else if(k2==='subject'||k2==='betreff')head.subject=m[2].trim();
+          else if(k2==='to'||k2==='cc'){/* recipients: not needed */}
+          else break;
+        }
+      }
+      const body=lines.slice(i,end).map(l=>l.replace(/^>\s?/,'')).join('\n').trim();
+      return {from:head.from||{name:'',email:''},date:head.date||'',subject:head.subject||'',body};
+    }).filter(m=>m.body);
+    return {top,messages};
+  }
+  const api={escape,toHtml,review,history,firstName,splitThread,parsePerson};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.DBNDraft=api;
 })(typeof window==='undefined'?{}:window);

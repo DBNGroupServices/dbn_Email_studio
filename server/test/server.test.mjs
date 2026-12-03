@@ -118,7 +118,7 @@ test('new user gets a trial; suggestions use Haiku; replies use Opus and count d
   const g = await t.api('alice', '/api/generate', TASK);
   assert.equal(g.status, 200);assert.equal(g.body.body, DRAFT.body);
   const call = t.calls.claude.at(-1);
-  assert.equal(call.model, 'claude-opus-5-5');assert.equal(call.fallbacks, 'default');assert.equal(call.output_config.effort, 'medium');
+  assert.equal(call.model, 'claude-opus-5-5');assert.equal(call.fallbacks, 'default');assert.equal(call.output_config.effort, 'low', 'everyday replies use low effort');
   assert.match(call.system, /Security disclosure guard/);
   assert.equal(g.body.account.trial.replies_left, 49);
 });

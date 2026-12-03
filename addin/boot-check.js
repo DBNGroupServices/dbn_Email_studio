@@ -16,7 +16,7 @@
     if(window.__dbnStarted)return;
     var el=document.getElementById('status');
     if(!el)return;
-    var lines=['Email Studio could not finish starting.'];
+    var lines=['Bulwark HQ Assistant could not finish starting.'];
     if(typeof window.Office==='undefined')lines.push('Office.js did not load (network or firewall blocking appsforoffice.microsoft.com?).');
     else if(!window.__dbnOfficeReady)lines.push('Outlook did not confirm the add-in was ready (Office.onReady).');
     if(!window.DBNClaude)lines.push('Claude library did not load.');

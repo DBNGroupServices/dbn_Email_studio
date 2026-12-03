@@ -32,7 +32,8 @@ a{color:var(--accent-hi)}
 .radar i{position:absolute;border-radius:50%;border:1px solid rgba(106,141,216,.16)}
 .radar i:nth-child(1){inset:0}.radar i:nth-child(2){inset:80px}.radar i:nth-child(3){inset:160px}
 .radar b{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(106,141,216,.20),rgba(106,141,216,0) 14%)}
-@media (prefers-reduced-motion:no-preference){.radar b{animation:sweep 9s linear infinite}}
+/* One sweep when the pane opens, then still: endless animation keeps Outlook repainting all day. */
+@media (prefers-reduced-motion:no-preference){.radar b{animation:sweep 2.4s var(--ease) 1}}
 @keyframes sweep{to{transform:rotate(360deg)}}
 
 /* Header */
@@ -106,7 +107,7 @@ select{background-color:var(--ink-900)}
 .mic.sm{width:38px;height:38px}
 .mic.listening{background:var(--accent-2);border-color:var(--accent-hi)}
 @media (prefers-reduced-motion:no-preference){
-  .mic:not(.sm):not(.listening){animation:micpulse 2.6s ease-in-out infinite}
+  .mic:not(.sm):not(.listening):hover{box-shadow:0 0 0 6px rgba(106,141,216,.16)}
   .mic.listening::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--accent-hi);animation:ring 1.2s ease-out infinite}}
 @keyframes micpulse{50%{box-shadow:0 0 0 6px rgba(106,141,216,.16)}}
 @keyframes ring{from{opacity:.8;transform:scale(.9)}to{opacity:0;transform:scale(1.25)}}
@@ -210,3 +211,5 @@ code{font-family:var(--mono);font-size:11px;background:rgba(255,255,255,.08);pad
 .plan .seats input{width:72px;background:rgba(255,255,255,.06);border:1px solid var(--line-2);border-radius:10px;padding:6px 8px}
 .plan .primary{min-height:44px;font-size:14px}
 .plan.current .primary{background:rgba(255,255,255,.06);box-shadow:none}
+
+.safe-note{margin:-2px 0 0}
