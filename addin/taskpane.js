@@ -280,7 +280,7 @@ async function readCurrent(){
   showEmail(state.context);banner('');
   if(mode()==='reply'&&!(state.context&&state.context.user&&state.context.meta&&state.context.meta.from&&state.context.meta.from.email===state.context.user))loadSuggestions();
   else{setVoiceFor('other');if(mode()==='reply'){renderCards(QUICK);}}
-  offerLearn();
+  if(!restoreKept())offerLearn();
 }
 /* Moving through emails with the arrow keys fires many events: wait until the
    selection settles so Outlook isn't asked to read every email on the way past. */
@@ -291,6 +291,55 @@ function itemSettled(){
   else{reset();readCurrent();}
 }
 function reset(){state.versions.reset();state.dirty=false;state.resultContext=null;state.lastTask=null;state.armed=null;show('compose');status('');}
+
+
+/* ---------- keep work when a reply is popped out ----------
+   Outlook closes the pane when an inline reply is popped out into its own window,
+   and add-ins can't follow it there. Work in progress (your notes, the draft and its
+   versions) is kept on this PC only, per conversation, for 12 hours, so opening the
+   Assistant in the new window carries on where you were. Nothing goes to a server. */
+const KEEP_KEY='dbn.keep',KEEP_MS=12*3600e3;
+function normSubject(s){return String(s||'').replace(/^\s*(?:(?:re|fw|fwd|aw|wg|sv)\s*:\s*)+/i,'').trim().toLowerCase();}
+function keepKeys(ctx){return ctx?{conv:String(ctx.conversationId||''),subj:normSubject(ctx.subject||(ctx.meta&&ctx.meta.subject))}:{conv:'',subj:''};}
+function keepMatch(x,k){return k.conv&&x.conv?x.conv===k.conv:!!k.subj&&x.subj===k.subj;}
+function keepList(){try{const v=JSON.parse(localStorage.getItem(KEEP_KEY)||'[]'),cut=Date.now()-KEEP_MS;return Array.isArray(v)?v.filter(x=>x&&x.at>cut):[];}catch(e){return [];}}
+function keepWrite(list){try{localStorage.setItem(KEEP_KEY,JSON.stringify(list.slice(0,10)));}catch(e){/* storage full or unavailable */}}
+let keepTimer=null;
+function keepSoon(){clearTimeout(keepTimer);keepTimer=setTimeout(keepNow,300);}
+function keepNow(){
+  clearTimeout(keepTimer);
+  if(state.usingExample||!state.store)return;
+  const k=keepKeys(state.versions.size&&state.resultContext||state.context);
+  if(!k.conv&&!k.subj)return;
+  const list=keepList().filter(x=>!keepMatch(x,k));
+  const points=$('points').value,hist=state.versions.size?state.versions.snapshot():null;
+  if(points.trim()||hist){
+    list.unshift({...k,at:Date.now(),points,tone:state.tone,kind:state.kind,tool:state.tool||'',
+      view:$('view-draft').hidden?'compose':'draft',hist,refine:$('refine-text').value,
+      task:state.lastTask?{...state.lastTask,files:[]}:null});
+  }
+  keepWrite(list);
+}
+function keepForget(ctx){const k=keepKeys(ctx);keepWrite(keepList().filter(x=>!keepMatch(x,k)));}
+function restoreKept(){
+  if(state.usingExample||state.dirty||state.versions.size||!state.context)return false;
+  const k=keepKeys(state.context),saved=keepList().find(x=>keepMatch(x,k));
+  if(!saved)return false;
+  if(saved.points)$('points').value=saved.points;
+  if(saved.tone>=1&&saved.tone<=5){state.tone=saved.tone;renderTone();renderPreview();}
+  if(saved.hist){
+    state.kind=saved.kind||'reply';state.tool=saved.tool||'';state.lastTask=saved.task||null;
+    state.resultContext=state.kind==='new'?null:state.context;
+    state.versions.restore(saved.hist);
+    state.dirty=state.kind!=='tool';
+    showDraft();$('refine-text').value=saved.refine||'';
+    if(saved.view==='compose')show('compose');
+  }
+  const ctx=state.context;
+  banner(saved.hist?'Your draft was carried over. Nothing was sent.':'Your notes were carried over.',saved.hist&&saved.view==='compose'?'Open draft':'Start fresh',
+    saved.hist&&saved.view==='compose'?()=>{banner('');show('draft');}:()=>{keepForget(ctx);reset();$('points').value='';$('refine-text').value='';banner('');});
+  return true;
+}
 
 /* ---------- suggested replies ---------- */
 function renderCards(items,loading){
@@ -309,7 +358,7 @@ function renderCards(items,loading){
 function renderTone(){
   $('tone').replaceChildren(...TONE_STEPS.map(([label],i)=>{
     const b=el('button');b.type='button';b.setAttribute('role','radio');b.setAttribute('aria-label',label);b.setAttribute('aria-checked',String(i+1===state.tone));
-    b.addEventListener('click',()=>{state.tone=i+1;prefs.set('tone',state.tone);renderTone();renderPreview();});
+    b.addEventListener('click',()=>{state.tone=i+1;prefs.set('tone',state.tone);renderTone();renderPreview();keepSoon();});
     return b;
   }));
   $('tone-label').textContent=TONE_STEPS[state.tone-1][0];
@@ -486,6 +535,9 @@ async function refine(instruction){
 function showResult(result){
   state.versions.push({subject:result.subject,body:result.body,checks:result.checks||[],warnings:result.warnings||[],alternatives:result.alternatives&&result.alternatives.length>1?result.alternatives:null,variant:0});
   state.dirty=state.kind!=='tool';
+  showDraft();keepSoon();
+}
+function showDraft(){
   const fn=firstName();
   $('draft-title').textContent=state.kind==='tool'?TOOL_NAMES[state.tool]:state.kind==='reply'?'Reply'+(fn?' to '+fn:''):state.kind==='new'?'New email':state.kind==='rewrite'?'Rewritten text':'For your draft';
   $('subject-row').hidden=state.kind!=='new';
@@ -499,7 +551,7 @@ function renderVersion(){
   const tabs=$('variant-tabs');tabs.hidden=!v.alternatives;
   tabs.replaceChildren(...(v.alternatives||[]).map((alt,i)=>{
     const b=el('button','',alt.label||('Option '+(i+1)));b.type='button';b.classList.toggle('on',i===v.variant);
-    b.addEventListener('click',()=>{state.versions.update({variant:i,subject:alt.subject,body:alt.body});renderVersion();});
+    b.addEventListener('click',()=>{state.versions.update({variant:i,subject:alt.subject,body:alt.body});renderVersion();keepSoon();});
     return b;
   }));
   $('ver-label').textContent=state.versions.size>1?`${state.versions.position}/${state.versions.size}`:'';
@@ -594,16 +646,21 @@ function wire(){
   $('profile').addEventListener('change',()=>{state.voiceTouched=true;$('voice-note').textContent='';});
   all('.more [data-tool]').forEach(b=>b.addEventListener('click',()=>generate({tool:b.dataset.tool})));
   $('uploads').addEventListener('change',()=>{const n=$('uploads').files.length;$('files-note').hidden=!n;$('files-note').textContent=n?`${n} file${n>1?'s':''} attached for the next draft.`:'';});
-  $('templates').addEventListener('change',()=>{const t=state.templates.find(x=>x.id===$('templates').value);if(t)$('points').value=[$('points').value,t.body].filter(Boolean).join('\n\n');$('templates').value='';$('points').focus();});
-  $('back').addEventListener('click',()=>{show('compose');if(state.dirty)banner('Your draft is kept.','Open draft',()=>{banner('');show('draft');});});
-  $('draft-body').addEventListener('input',()=>{state.versions.update({body:$('draft-body').value});if(state.kind!=='tool')state.dirty=true;renderReview();});
-  $('draft-subject').addEventListener('input',()=>state.versions.update({subject:$('draft-subject').value}));
+  $('templates').addEventListener('change',()=>{const t=state.templates.find(x=>x.id===$('templates').value);if(t)$('points').value=[$('points').value,t.body].filter(Boolean).join('\n\n');$('templates').value='';$('points').focus();keepSoon();});
+  $('back').addEventListener('click',()=>{show('compose');keepSoon();if(state.dirty)banner('Your draft is kept.','Open draft',()=>{banner('');show('draft');});});
+  $('draft-body').addEventListener('input',()=>{state.versions.update({body:$('draft-body').value});if(state.kind!=='tool')state.dirty=true;renderReview();keepSoon();});
+  $('draft-subject').addEventListener('input',()=>{state.versions.update({subject:$('draft-subject').value});keepSoon();});
+  $('points').addEventListener('input',keepSoon);
+  $('refine-text').addEventListener('input',keepSoon);
+  // Save straight away if Outlook closes the pane (e.g. Pop Out).
+  window.addEventListener('pagehide',keepNow);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)keepNow();});
   $('review-toggle').addEventListener('click',()=>{$('review').hidden=!$('review').hidden;$('review-toggle').textContent=$('review').hidden?'Show':'Hide';});
   all('.refine button').forEach(b=>b.addEventListener('click',()=>refine(b.dataset.refine)));
   $('refine').addEventListener('click',()=>refine($('refine-text').value));
   $('refine-text').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();refine($('refine-text').value);}});
-  $('ver-back').addEventListener('click',()=>{state.versions.back();renderVersion();});
-  $('ver-forward').addEventListener('click',()=>{state.versions.forward();renderVersion();});
+  $('ver-back').addEventListener('click',()=>{state.versions.back();renderVersion();keepSoon();});
+  $('ver-forward').addEventListener('click',()=>{state.versions.forward();renderVersion();keepSoon();});
   $('apply').addEventListener('click',()=>applyResult('reply','apply'));
   $('apply-all').addEventListener('click',()=>applyResult('replyAll','apply-all'));
   $('copy').addEventListener('click',copyResult);
@@ -673,14 +730,14 @@ function init(inOutlook){
   if(SERVICE)refreshAccount().then(()=>{if(state.account&&mode()==='reply'&&!$('view-compose').hidden&&!state.cache.size)loadSuggestions();});
   if(!inOutlook){state.context=null;showEmail(null);$('email-line').textContent='Browser preview';return;}
   applyOfficeTheme();
-  readCurrent().then(welcome);
+  readCurrent().then(()=>{if($('banner').hidden)welcome();});
   try{Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged,()=>{onItemChanged();});}catch(error){/* older Outlook: reopen the pane */}
 }
 /* The Claude library (370 KB) is only needed when the pane calls Claude with the user's
    own key; the subscription service never loads it. Loaded after the pane has drawn. */
 function loadSdk(){
   if(SERVICE||window.AnthropicSDK||document.getElementById('sdk-script'))return;
-  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v=3.4.0';sc.async=true;document.head.append(sc);
+  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v=3.5.0';sc.async=true;document.head.append(sc);
 }
 function boot(){
   loadSdk();

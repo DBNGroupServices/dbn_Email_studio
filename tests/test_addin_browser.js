@@ -271,6 +271,47 @@ window.Office={HostType:{Outlook:'Outlook'},EventType:{ItemChanged:'x'},
     assert.equal(await ad.evaluate(()=>window.__calls.length),0,'auto-draft never opens or sends anything');
     await ad.close();
 
+    // 15. Pop Out: Outlook closes the pane when a reply is popped out. Work in progress is kept on
+    //     this PC per conversation, and reopening the Assistant in the new window carries on.
+    const shared=await browser.newContext({viewport:{width:400,height:900}});
+    const mainWin=await shared.newPage();mainWin.on('pageerror',e=>errors.push(e.message));
+    await mainWin.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:OFFICE_MOCK.replace("itemId:'fixture-1',","itemId:'fixture-1',conversationId:'conv-9',")}));
+    await mainWin.route('https://api.anthropic.com/**',route);
+    await mainWin.goto(`http://127.0.0.1:${port}/taskpane.html`);await mainWin.waitForFunction(()=>window.__dbnStarted);
+    await mainWin.click('#open-settings');await mainWin.fill('#api-key',key);await mainWin.click('#save-key');
+    await mainWin.waitForFunction(()=>/Connected/.test(document.getElementById('settings-status').textContent),null,{polling:100});
+    await mainWin.click('#close-settings');
+    await mainWin.waitForSelector('#suggestions .card-btn >> text=Agree and propose a new date');
+    await mainWin.fill('#points','Mention Tuesday at ten');
+    await mainWin.click('#generate');
+    await mainWin.waitForFunction(()=>!document.getElementById('view-draft').hidden&&!document.getElementById('draft-body').readOnly&&/Reply/.test(document.getElementById('draft-title').textContent),null,{polling:100});
+    await mainWin.fill('#draft-body',(await mainWin.inputValue('#draft-body'))+'\n\nPS my own edit');
+    await mainWin.fill('#refine-text','make it warmer');
+    await mainWin.close({runBeforeUnload:true}); // the pane is closed by Pop Out
+    const popped=await shared.newPage();popped.on('pageerror',e=>errors.push(e.message));
+    await popped.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:COMPOSE_MOCK.replace("itemId:'',","itemId:'',conversationId:'conv-9',")}));
+    await popped.route('https://api.anthropic.com/**',route);
+    await popped.goto(`http://127.0.0.1:${port}/taskpane.html`);await popped.waitForFunction(()=>window.__dbnStarted);
+    await popped.waitForFunction(()=>!document.getElementById('view-draft').hidden,null,{polling:100});
+    assert.match(await popped.inputValue('#draft-body'),/PS my own edit/,'edited draft carried into the popped-out window');
+    assert.equal(await popped.inputValue('#points'),'Mention Tuesday at ten');
+    assert.equal(await popped.inputValue('#refine-text'),'make it warmer');
+    assert.match(await popped.textContent('#banner-text'),/carried over\. Nothing was sent/);
+    await popped.click('#apply');if(/anyway/.test(await popped.textContent('#apply')))await popped.click('#apply');
+    await popped.waitForFunction(()=>window.__calls.some(c=>c[0]==='prepend'&&/PS my own edit/.test(c[1])),null,{polling:100});
+    // A different conversation does not pick it up; Start fresh forgets it.
+    await popped.click('#back');await popped.click('#banner-action').catch(()=>{});
+    await popped.close();
+    const other=await shared.newPage();
+    await other.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:COMPOSE_MOCK.replace("itemId:'',","itemId:'',conversationId:'conv-other',")}));
+    await other.route('https://api.anthropic.com/**',route);
+    await other.goto(`http://127.0.0.1:${port}/taskpane.html`);await other.waitForFunction(()=>window.__dbnStarted&&window.__dbnOfficeReady);
+    await other.waitForTimeout(300);
+    assert.equal(await other.isHidden('#view-draft'),true,'other conversations start clean');
+    assert.equal(await other.inputValue('#points'),'');
+    await shared.close();
+
+    console.log('Bulwark HQ Assistant v3.5 (browser): Pop Out keeps notes, draft, edits and refine text per conversation and inserts into the popped-out reply.');
     console.log('Bulwark HQ Assistant v3.4 (browser): reply window reads latest message + thread + own style, no double signature, streamed low-effort draft inserted above signature, sign-off setting, auto-draft on email open.');
     console.log('Bulwark HQ Assistant v3.2 (browser): brand + logo, quick replies, key flow, insights, reply + tone live preview, auto voice, time saved, send-check guard, reply/reply all HTML, refine history, dictation (both boxes + Win+H fallback), back keeps draft, tools, Haiku, voices, watchdog passed.');
   }finally{await browser.close();server.close();}

@@ -74,7 +74,9 @@
       forward(){if(index<items.length-1)index++;return items[index];},
       update(patch){if(items[index])items[index]={...items[index],...patch};},
       get position(){return index+1;},get size(){return items.length;},
-      reset(){items=[];index=-1;}
+      reset(){items=[];index=-1;},
+      snapshot(){return {items:items.slice(),index};},
+      restore(snap){if(!snap||!Array.isArray(snap.items)||!snap.items.length)return;items=snap.items.slice(-limit);index=Math.min(Math.max(0,Number(snap.index)||0),items.length-1);}
     };
   }
 
