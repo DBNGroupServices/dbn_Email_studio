@@ -107,6 +107,11 @@ assert.equal(C.DEFAULT_MODEL,'claude-opus-5-6');assert.ok(C.MODELS.some(m=>m[0]=
     return sent===1?msg('{"x"','schema_enforcement_failed'):msg(JSON.stringify({subject:'S',body:'Retried',checks:[]}));}}};}}};
   const g=await C.generate('sk-ant-x','claude-opus-5-6',{source:'Hi',points:'ok',mode:'reply',files:[],variants:1},S.DEFAULT_SETTINGS,null);
   assert.equal(g.body,'Retried');assert.equal(sent,2);delete globalThis.AnthropicSDK;
+  // The self-update check: version.json, the pane's APP_VERSION and the cache-busting ?v= must agree.
+  const ver=JSON.parse(fs.readFileSync(path.join(ROOT,'addin','version.json'),'utf8')).version;
+  assert.match(fs.readFileSync(path.join(ROOT,'addin','taskpane.js'),'utf8'),new RegExp("APP_VERSION='"+ver.replace(/\./g,'\\.')+"'"));
+  const paneHtml=fs.readFileSync(path.join(ROOT,'addin','taskpane.html'),'utf8');
+  assert.ok((paneHtml.match(/\?v=[\d.]+/g)||[]).every(x=>x==='?v='+ver),'every ?v= in taskpane.html is '+ver);
   // Manifest points at HTTPS hosting with the same add-in ID as before
   const manifest=fs.readFileSync(path.join(ROOT,'addin','manifest.xml'),'utf8');
   assert.match(manifest,/Bulwark HQ Assistant/);assert.match(manifest,/icons\/assistant-80\.png/);assert.match(manifest,/<Id>7877fe62-01f2-4af8-b073-dfa805099a63<\/Id>/);assert.doesNotMatch(manifest,/localhost/);
