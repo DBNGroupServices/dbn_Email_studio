@@ -737,9 +737,24 @@ function init(inOutlook){
    own key; the subscription service never loads it. Loaded after the pane has drawn. */
 function loadSdk(){
   if(SERVICE||window.AnthropicSDK||document.getElementById('sdk-script'))return;
-  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v=3.6.0';sc.async=true;document.head.append(sc);
+  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v='+APP_VERSION;sc.async=true;document.head.append(sc);
+}
+/* Outlook keeps its own copy of the pane and can go on showing an old version after an
+   update. On start the pane asks the site which version is current (never from cache) and,
+   if it is newer, reloads once from a fresh address so the new files are used. */
+const APP_VERSION='3.6.1';
+function checkForUpdate(){
+  if(!window.fetch||location.protocol==='file:')return;
+  fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{
+    const latest=v&&typeof v.version==='string'?v.version:'';
+    if(!/^\d+(\.\d+)*$/.test(latest)||latest===APP_VERSION)return;
+    if(new URLSearchParams(location.search).get('v')===latest)return; // already reloaded for it
+    if(state.dirty||$('points').value.trim())return; // never throw away work in progress
+    location.replace('taskpane.html?v='+encodeURIComponent(latest));
+  }).catch(()=>{/* offline: keep the current version */});
 }
 function boot(){
+  checkForUpdate();
   loadSdk();
   try{wire();show('compose');state.tone=Math.min(5,Math.max(1,Number(prefs.get('tone',3))||3));renderTone();renderCards(QUICK);showSaved(0);}
   catch(error){status('Start-up error: '+error.message,'error');throw error;}

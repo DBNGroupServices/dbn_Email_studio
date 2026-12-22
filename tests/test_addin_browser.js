@@ -311,6 +311,16 @@ window.Office={HostType:{Outlook:'Outlook'},EventType:{ItemChanged:'x'},
     assert.equal(await other.inputValue('#points'),'');
     await shared.close();
 
+    // 16. Self-update: a newer version on the site reloads the pane once from a fresh address.
+    const up=await browser.newPage();let vjs=0;
+    await up.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:OFFICE_MOCK}));
+    await up.route('https://api.anthropic.com/**',route);
+    await up.route('**/version.json*',r=>{vjs++;r.fulfill({contentType:'application/json',body:'{"version":"9.9.9"}'});});
+    await up.goto(`http://127.0.0.1:${port}/taskpane.html`);
+    await up.waitForURL(/taskpane\.html\?v=9\.9\.9$/);await up.waitForFunction(()=>window.__dbnStarted);
+    await up.waitForTimeout(400);assert.match(up.url(),/\?v=9\.9\.9$/,'reloads only once');assert.equal(vjs,2);
+    await up.close();
+    console.log('Bulwark HQ Assistant v3.6 (browser): pane reloads itself once when the site has a newer version.');
     console.log('Bulwark HQ Assistant v3.5 (browser): Pop Out keeps notes, draft, edits and refine text per conversation and inserts into the popped-out reply.');
     console.log('Bulwark HQ Assistant v3.4 (browser): reply window reads latest message + thread + own style, no double signature, streamed low-effort draft inserted above signature, sign-off setting, auto-draft on email open.');
     console.log('Bulwark HQ Assistant v3.2 (browser): brand + logo, quick replies, key flow, insights, reply + tone live preview, auto voice, time saved, send-check guard, reply/reply all HTML, refine history, dictation (both boxes + Win+H fallback), back keeps draft, tools, Haiku, voices, watchdog passed.');
