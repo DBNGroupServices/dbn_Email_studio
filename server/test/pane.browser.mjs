@@ -108,7 +108,7 @@ try {
   await page.click('#generate');
   await page.waitForSelector('#view-draft:not([hidden])');
   assert.match(await page.inputValue('#draft-body'), /re-test on Tuesday/);
-  assert.equal(calls.claude.at(-1), 'claude-opus-5-5', 'trial drafts use Opus');
+  assert.equal(calls.claude.at(-1), 'claude-opus-5-6', 'trial drafts use Opus');
   await page.click('#open-settings');
   assert.match(await page.textContent('#settings-connection'), /49 replies left/);
   assert.match(await page.textContent('#usage-line'), /1 of 50 trial replies used/);
@@ -155,7 +155,7 @@ try {
   await page.click('#close-settings');
   await page.click('#generate');
   await page.waitForSelector('#view-draft:not([hidden])');
-  assert.equal(calls.claude.at(-1), 'claude-opus-5-5', 'Professional drafts use Opus');
+  assert.equal(calls.claude.at(-1), 'claude-opus-5-6', 'Professional drafts use Opus');
   await page.close();
 
   // 5. iPhone: an expired trial shows no prices, plans or purchase links.

@@ -5,11 +5,15 @@
 ((root)=>{
   'use strict';
   const MODELS=[
-    ['claude-opus-5-5','Claude Opus 5.5 — best writing (default)'],
-    ['claude-sonnet-5-5','Claude Sonnet 5.5 — faster, about half the cost'],
+    ['claude-opus-5-6','Claude Opus 5.6 — best writing (default)'],
+    ['claude-sonnet-5-6','Claude Sonnet 5.6 — faster, about half the cost'],
     ['claude-haiku-5-5','Claude Haiku 5.5 — quickest, lowest cost'],
+    ['claude-fable-5-2','Claude Fable 5.2 — most capable, slower, about twice the cost of Opus'],
+    ['claude-opus-5-5','Claude Opus 5.5 — for accounts with zero data retention'],
   ];
-  const DEFAULT_MODEL='claude-opus-5-5';
+  const DEFAULT_MODEL='claude-opus-5-6';
+  // Earlier versions saved these; move them to the current model of the same family once.
+  const UPGRADES={'claude-sonnet-5-5':'claude-sonnet-5-6'};
   const SUGGEST_MODEL='claude-haiku-5-5';
   const TONES=['Use profile','Professional','Warm & professional','Friendly','Formal','Firm & clear','Diplomatic','Reassuring','Apologetic','Assertive','Customer focused','Brief & direct'];
   const INTENTS={
@@ -151,6 +155,7 @@ checks is empty unless there is a material uncertainty for the user to review. R
   function readResult(message){
     if(message.stop_reason==='refusal')throw new StudioError('Claude declined to draft this. Rephrase your request or remove the sensitive detail.');
     if(message.stop_reason==='max_tokens')throw new StudioError('The draft was cut off. Try fewer options, a shorter length or fewer attachments.');
+    if(message.stop_reason==='schema_enforcement_failed')throw new StudioError('Claude returned an unreadable draft. Please try again.');
     const text=(message.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
     let data;try{data=JSON.parse(text);}catch(e){throw new StudioError('Claude returned an unreadable draft. Please try again.');}
     const strs=a=>Array.isArray(a)&&a.every(x=>typeof x==='string');
@@ -172,6 +177,7 @@ checks is empty unless there is a material uncertainty for the user to review. R
     if(A.NotFoundError&&error instanceof A.NotFoundError)return new StudioError('That Claude model is not available to this key. Choose another model in Settings.',detail);
     if(A.RateLimitError&&error instanceof A.RateLimitError)return new StudioError('Claude rate limit reached for this key. Wait a minute and try again.',detail);
     if(A.BadRequestError&&error instanceof A.BadRequestError){
+      if(/retention/i.test(msg))return new StudioError('Your Anthropic account’s data-retention setting does not allow this model. Choose Claude Opus 5.5 in Settings → AI connection.',detail);
       if(/credit balance/i.test(msg))return new StudioError('Your Anthropic account has no API credit. Add credit at console.anthropic.com → Billing, then try again.',detail);
       if(/too large|too long|exceed/i.test(msg))return new StudioError('That request is too large. Remove some attachments and try again.',detail);
       return new StudioError('Claude could not process this request. Try fewer or different attachments.',detail);
@@ -181,6 +187,7 @@ checks is empty unless there is a material uncertainty for the user to review. R
     return new StudioError('The request failed. Your inputs are kept; please try again.',detail||msg.slice(0,200));
   }
 
+  function pickModel(model){const m=UPGRADES[model]||model;return MODELS.some(x=>x[0]===m)?m:DEFAULT_MODEL;}
   /* ---------- calls ---------- */
   /* The pane loads the library in the background; wait briefly for it if needed. */
   async function sdkReady(){for(let i=0;i<150&&!(root.AnthropicSDK&&root.AnthropicSDK.default);i++)await new Promise(r=>setTimeout(r,100));}
@@ -209,7 +216,7 @@ checks is empty unless there is a material uncertainty for the user to review. R
     return out;
   }
   async function call(apiKey,model,system,content,schema,effort,maxTokens,onBody){
-    const chosen=MODELS.some(m=>m[0]===model)?model:DEFAULT_MODEL;
+    const chosen=pickModel(model);
     const params={model:chosen,max_tokens:maxTokens||16000,system,messages:[{role:'user',content}],
       output_config:{format:{type:'json_schema',schema},effort:effort||'medium'}};
     await sdkReady();
@@ -217,20 +224,25 @@ checks is empty unless there is a material uncertainty for the user to review. R
       const c=client(apiKey);
       // Opus/Sonnet: if a safety classifier declines, the API retries on a fallback model in the same call.
       const haiku=chosen==='claude-haiku-5-5';
-      if(!onBody)return haiku?await c.messages.create(params)
-        :await c.beta.messages.create({...params,betas:['server-side-fallback-2026-07-01'],fallbacks:'default'});
-      // Streamed: the draft appears in the pane while it is being written.
-      const stream=haiku?c.messages.stream(params):c.beta.messages.stream({...params,betas:['server-side-fallback-2026-07-01'],fallbacks:'default'});
-      let json='',last='';
-      stream.on('text',delta=>{json+=delta;const b=partialBody(json);if(b!==null&&b!==last){last=b;try{onBody(b);}catch(e){/* display only */}}});
-      return await stream.finalMessage();
+      const once=async()=>{
+        if(!onBody)return haiku?await c.messages.create(params)
+          :await c.beta.messages.create({...params,betas:['server-side-fallback-2026-07-01'],fallbacks:'default'});
+        // Streamed: the draft appears in the pane while it is being written.
+        const stream=haiku?c.messages.stream(params):c.beta.messages.stream({...params,betas:['server-side-fallback-2026-07-01'],fallbacks:'default'});
+        let json='',last='';
+        stream.on('text',delta=>{json+=delta;const b=partialBody(json);if(b!==null&&b!==last){last=b;try{onBody(b);}catch(e){/* display only */}}});
+        return await stream.finalMessage();
+      };
+      // Newer models can stop when the reply doesn't fit the JSON format; that response is discarded and sent again once.
+      const first=await once();
+      return first.stop_reason==='schema_enforcement_failed'?await once():first;
     }catch(error){throw friendlyError(error,sdk());}
   }
   /* Effort: "low" keeps everyday replies quick; attachments and tools get "medium". */
   function draftEffort(task){return (task.files&&task.files.length)||task.action==='summary'||task.action==='actions'?'medium':'low';}
   async function generate(apiKey,model,task,settings,profile,onBody){
     const req=buildRequest(task,settings,profile);
-    const chosen=MODELS.some(m=>m[0]===model)?model:DEFAULT_MODEL;
+    const chosen=pickModel(model);
     const message=await call(apiKey,chosen,req.system,req.content,req.schema,draftEffort(task),16000,req.variants>1?null:onBody);
     const result=readResult(message);
     result.model=message.model||chosen;result.warnings=req.warnings;

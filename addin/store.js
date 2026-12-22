@@ -6,7 +6,7 @@
 ((root)=>{
   'use strict';
   const LIMIT=31*1024;
-  const DEFAULT_SETTINGS={model:'claude-opus-5-5',name:'',role:'',organisation:'',signature:'',default_profile:'builtin-professional',security_guard:true,auto_suggest:true,auto_draft:false,sign_off:'full',include_attachments:false,
+  const DEFAULT_SETTINGS={model:'claude-opus-5-6',name:'',role:'',organisation:'',signature:'',default_profile:'builtin-professional',security_guard:true,auto_suggest:true,auto_draft:false,sign_off:'full',include_attachments:false,
     style:'Use Australian English. Be concise, professional and natural. Preserve names, dates, times, amounts, locations and instructions. Avoid unnecessary apologies, repetition and corporate jargon.'};
   const DEFAULT_PROFILES=[
     {id:'builtin-professional',name:'Professional (default)',purpose:'Everyday business correspondence.',guidance:'Clear, courteous and efficient. Lead with the answer or next step. Short paragraphs.',greeting:'Hi {first name},',signoff:'Kind regards,',formality:3,warmth:3,directness:4,length:'Standard',format:'Paragraphs',avoid:'Corporate jargon, over-apologising, exclamation marks.'},
@@ -66,7 +66,12 @@
         if(k&&(!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(k)))throw new Error('Paste a Claude API key that starts with sk-ant-.');
         if(k)await commit('apiKey',k);else{b.remove('apiKey');await b.save();}
       },
-      settings(){return {...DEFAULT_SETTINGS,...read('settings',{})};},
+      settings(){
+        const s={...DEFAULT_SETTINGS,...read('settings',{})};
+        // Once: move a saved Opus/Sonnet 5.5 choice to the 5.6 model of the same family.
+        if(s.models_rev!==2){s.model=({'claude-opus-5-5':'claude-opus-5-6','claude-sonnet-5-5':'claude-sonnet-5-6'})[s.model]||s.model;s.models_rev=2;}
+        return s;
+      },
       async saveSettings(patch){
         const next={...this.settings(),...patch};
         for(const k of ['name','role','organisation']){if(typeof next[k]!=='string'||next[k].length>200)throw new Error(k+' must be under 200 characters.');}

@@ -3,8 +3,8 @@
 
 export const MODELS = {
   insights: 'claude-haiku-5-5',      // insights + suggested replies, every opened email
-  standard: 'claude-sonnet-5-5',     // Essentials drafts; Professional/Team after the premium allowance
-  premium: 'claude-opus-5-5',        // Professional/Team drafts up to the premium allowance; trial
+  standard: 'claude-sonnet-5-6',     // Essentials drafts; Professional/Team after the premium allowance
+  premium: 'claude-opus-5-6',        // Professional/Team drafts up to the premium allowance; trial
 };
 
 export const PLANS = {

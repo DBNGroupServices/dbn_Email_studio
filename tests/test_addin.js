@@ -46,7 +46,7 @@ assert.equal(f.warnings.length,2);assert.match(f.warnings.join(' '),/DOCX/);asse
 assert.throws(()=>C.fileBlocks(Array(11).fill({name:'a.txt',data:b64('x')})),/up to 10/);
 
 // Responses
-const msg=(text,stop='end_turn')=>({stop_reason:stop,model:'claude-opus-5-5',content:[{type:'thinking',thinking:''},{type:'text',text}]});
+const msg=(text,stop='end_turn')=>({stop_reason:stop,model:'claude-opus-5-6',content:[{type:'thinking',thinking:''},{type:'text',text}]});
 assert.deepEqual(C.readResult(msg(JSON.stringify({subject:'S',body:'B',checks:[]}))),{subject:'S',body:'B',checks:[]});
 const v=C.readResult(msg(JSON.stringify({variants:[{label:'A',subject:'s',body:'b1'},{label:'B',subject:'s',body:'b2'}],checks:['c']})));
 assert.equal(v.body,'b1');assert.equal(v.alternatives.length,2);
@@ -72,13 +72,16 @@ assert.match(C.friendlyError(new BadRequestError(400,'Your credit balance is too
 assert.match(C.friendlyError(new RateLimitError(429,'x'),SDK).message,/rate limit/);
 assert.match(C.friendlyError(new APIConnectionError('x'),SDK).message,/api\.anthropic\.com/);
 assert.match(C.friendlyError(new InternalServerError(529,'overloaded'),SDK).message,/busy/);
+assert.match(C.friendlyError(new BadRequestError(400,'This model requires 30-day data retention'),SDK).message,/Opus 5\.5/);
+assert.throws(()=>C.readResult(msg('{}','schema_enforcement_failed')),/unreadable/);
+assert.equal(C.DEFAULT_MODEL,'claude-opus-5-6');assert.ok(C.MODELS.some(m=>m[0]==='claude-fable-5-2'));
 
 // Store with mocked Outlook roaming settings
 (async()=>{
   const bag={};let saves=0;
   global.Office={context:{roamingSettings:{get:k=>bag[k],set:(k,v)=>{bag[k]=v;},remove:k=>{delete bag[k];},saveAsync:cb=>{saves++;cb({status:'succeeded'});}}}};
   const st=S.create();assert.equal(st.kind,'mailbox');
-  assert.equal(st.profiles().length,5);assert.equal(st.settings().model,'claude-opus-5-5');
+  assert.equal(st.profiles().length,5);assert.equal(st.settings().model,'claude-opus-5-6');
   await assert.rejects(()=>st.setApiKey('sk-wrong'),/sk-ant-/);
   await st.setApiKey('sk-ant-api03-'+'a'.repeat(40));assert.equal(st.apiKey().length,53);assert.equal(saves,1);
   await st.saveSettings({name:'Sam',security_guard:false});assert.equal(st.settings().security_guard,false);
@@ -94,6 +97,16 @@ assert.match(C.friendlyError(new InternalServerError(529,'overloaded'),SDK).mess
   await assert.rejects(()=>st.saveProfile({name:'Overflow',examples:['z'.repeat(2500),'z'.repeat(2500),'z'.repeat(2500)]}),/storage is full/);
   assert.ok(!st.profiles().some(p=>p.name==='Overflow'));assert.ok(st.usage().used<=S.LIMIT);
   await st.setApiKey('');assert.equal(st.apiKey(),'');
+  // A model saved by an earlier version moves to the 5.6 model once; a later deliberate choice of Opus 5.5 is kept.
+  bag.settings={...st.settings(),model:'claude-opus-5-5'};delete bag.settings.models_rev;
+  assert.equal(st.settings().model,'claude-opus-5-6');
+  await st.saveSettings({model:'claude-opus-5-5'});assert.equal(st.settings().model,'claude-opus-5-5');
+  // A response that fails the JSON format is discarded and the request sent once more.
+  let sent=0;
+  globalThis.AnthropicSDK={default:class{constructor(){this.beta={messages:{create:async p=>{sent++;assert.equal(p.model,'claude-opus-5-6');assert.equal(p.fallbacks,'default');
+    return sent===1?msg('{"x"','schema_enforcement_failed'):msg(JSON.stringify({subject:'S',body:'Retried',checks:[]}));}}};}}};
+  const g=await C.generate('sk-ant-x','claude-opus-5-6',{source:'Hi',points:'ok',mode:'reply',files:[],variants:1},S.DEFAULT_SETTINGS,null);
+  assert.equal(g.body,'Retried');assert.equal(sent,2);delete globalThis.AnthropicSDK;
   // Manifest points at HTTPS hosting with the same add-in ID as before
   const manifest=fs.readFileSync(path.join(ROOT,'addin','manifest.xml'),'utf8');
   assert.match(manifest,/Bulwark HQ Assistant/);assert.match(manifest,/icons\/assistant-80\.png/);assert.match(manifest,/<Id>7877fe62-01f2-4af8-b073-dfa805099a63<\/Id>/);assert.doesNotMatch(manifest,/localhost/);
