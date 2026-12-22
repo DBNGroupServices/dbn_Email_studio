@@ -118,7 +118,7 @@ test('new user gets a trial; suggestions use Haiku; replies use Opus and count d
   const g = await t.api('alice', '/api/generate', TASK);
   assert.equal(g.status, 200);assert.equal(g.body.body, DRAFT.body);
   const call = t.calls.claude.at(-1);
-  assert.equal(call.model, 'claude-opus-5-5');assert.equal(call.fallbacks, 'default');assert.equal(call.output_config.effort, 'low', 'everyday replies use low effort');
+  assert.equal(call.model, 'claude-opus-5-6');assert.equal(call.fallbacks, 'default');assert.equal(call.output_config.effort, 'low', 'everyday replies use low effort');
   assert.match(call.system, /Security disclosure guard/);
   assert.equal(g.body.account.trial.replies_left, 49);
 });
@@ -157,7 +157,7 @@ test('checkout, webhook and Essentials limits', async () => {
   const me = (await t.api('alice', '/api/me')).body;
   assert.equal(me.plan, 'essentials');assert.equal(me.can_manage_billing, true);assert.equal(me.trial, undefined);
   await t.api('alice', '/api/generate', TASK);
-  assert.equal(t.calls.claude.at(-1).model, 'claude-sonnet-5-5');
+  assert.equal(t.calls.claude.at(-1).model, 'claude-sonnet-5-6');
   t.db.raw.prepare("UPDATE usage SET replies = 300 WHERE account_id = 't1:alice'").run();
   const over = await t.api('alice', '/api/generate', TASK);
   assert.equal(over.status, 402);assert.equal(over.body.code, 'limit_reached');
@@ -173,10 +173,10 @@ test('Professional: 600 premium replies then standard model', async () => {
   await t.webhook({ id: 'evt_p', type: 'customer.subscription.created', data: { object: t.sub('sub_p', 't1:alice', 'professional_year') } });
   const me = (await t.api('alice', '/api/me')).body;
   assert.equal(me.plan, 'professional');assert.equal(me.interval, 'year');assert.equal(me.usage.premium_limit, 600);
-  await t.api('alice', '/api/generate', TASK);assert.equal(t.calls.claude.at(-1).model, 'claude-opus-5-5');
+  await t.api('alice', '/api/generate', TASK);assert.equal(t.calls.claude.at(-1).model, 'claude-opus-5-6');
   t.db.raw.prepare("UPDATE usage SET premium = 600, replies = 600 WHERE account_id = 't1:alice'").run();
   const g = await t.api('alice', '/api/generate', TASK);
-  assert.equal(g.status, 200);assert.equal(t.calls.claude.at(-1).model, 'claude-sonnet-5-5');assert.equal(g.body.premium, false);
+  assert.equal(g.status, 200);assert.equal(t.calls.claude.at(-1).model, 'claude-sonnet-5-6');assert.equal(g.body.premium, false);
 });
 
 test('Team: minimum 3 seats, colleagues in the same tenant claim seats until full', async () => {

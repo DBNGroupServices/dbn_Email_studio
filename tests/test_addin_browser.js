@@ -38,7 +38,7 @@ const sse=msg=>{
   for(let i=0;i<text.length;i+=12)out+=ev('content_block_delta',{index:0,delta:{type:'text_delta',text:text.slice(i,i+12)}});
   return out+ev('content_block_stop',{index:0})+ev('message_delta',{delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:10}})+ev('message_stop',{});
 };
-const message=obj=>({id:'msg_1',type:'message',role:'assistant',model:'claude-opus-5-5',stop_reason:'end_turn',stop_sequence:null,
+const message=obj=>({id:'msg_1',type:'message',role:'assistant',model:'claude-opus-5-6',stop_reason:'end_turn',stop_sequence:null,
   content:[{type:'thinking',thinking:'',signature:'x'},{type:'text',text:JSON.stringify(obj)}],usage:{input_tokens:10,output_tokens:10}});
 
 (async()=>{
@@ -56,7 +56,7 @@ const message=obj=>({id:'msg_1',type:'message',role:'assistant',model:'claude-op
     if(req.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
     const entry={method:req.method(),path:url.pathname,headers:await req.allHeaders(),body:req.postData()?JSON.parse(req.postData()):null};requests.push(entry);
     if(mode==='auth')return r.fulfill({status:401,headers:cors,body:JSON.stringify({type:'error',error:{type:'authentication_error',message:'invalid x-api-key'}})});
-    if(url.pathname.startsWith('/v1/models/'))return r.fulfill({status:200,headers:cors,body:JSON.stringify({id:'claude-opus-5-5',display_name:'Claude Opus 5.5',type:'model'})});
+    if(url.pathname.startsWith('/v1/models/'))return r.fulfill({status:200,headers:cors,body:JSON.stringify({id:'claude-opus-5-6',display_name:'Claude Opus 5.6',type:'model'})});
     if(entry.body.output_config.format.schema.properties.suggestions)return r.fulfill({status:200,headers:cors,body:JSON.stringify(message(suggestions))});
     const ctx=JSON.parse(entry.body.messages[0].content[0].text);
     const out=ctx.requested_revision?{...reply,body:ctx.current_draft.body+'\n\n(shorter)',checks:[]}:/Summarise/.test(entry.body.system)?{subject:'Summary',body:'- Records missing\n- Re-test requested',checks:[]}:reply;

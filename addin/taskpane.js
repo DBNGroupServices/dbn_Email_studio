@@ -737,7 +737,7 @@ function init(inOutlook){
    own key; the subscription service never loads it. Loaded after the pane has drawn. */
 function loadSdk(){
   if(SERVICE||window.AnthropicSDK||document.getElementById('sdk-script'))return;
-  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v=3.5.0';sc.async=true;document.head.append(sc);
+  const sc=document.createElement('script');sc.id='sdk-script';sc.src='vendor/anthropic-sdk.js?v=3.6.0';sc.async=true;document.head.append(sc);
 }
 function boot(){
   loadSdk();

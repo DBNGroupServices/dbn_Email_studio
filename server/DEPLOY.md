@@ -83,6 +83,8 @@ Each command asks you to paste the value (it is stored encrypted in Cloudflare, 
 npx wrangler secret put ANTHROPIC_API_KEY
 ```
 
+The service drafts with Claude Opus 5.6 and Sonnet 5.6, which need the Anthropic organisation's standard 30-day data retention. If the organisation has zero data retention, change `premium` and `standard` in `src/plans.js` to `claude-opus-5-5` and `claude-sonnet-5-5`.
+
 ```bash
 npx wrangler secret put STRIPE_SECRET_KEY
 ```

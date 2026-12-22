@@ -37,10 +37,13 @@ export function buildDeps(env) {
 async function callClaude(anthropic, model, system, content, schema, effort, maxTokens) {
   const params = { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content }],
     output_config: { format: { type: 'json_schema', schema }, effort } };
+  const once = () => model === MODELS.insights
+    ? anthropic.messages.create(params)
+    : anthropic.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
   try {
-    return model === MODELS.insights
-      ? await anthropic.messages.create(params)
-      : await anthropic.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+    // Newer models can stop when the reply doesn't fit the JSON format: discard it and send once more.
+    const first = await once();
+    return first.stop_reason === 'schema_enforcement_failed' ? await once() : first;
   } catch (error) {
     const status = error && error.status;
     const e = new Error(status === 429 || status === 529 || status >= 500
